@@ -64,6 +64,8 @@ graph TD
 ├── test_data/
 │   ├── customers/                       # Test CSV files for customer profiles
 │   └── events/                          # Test CSV files for customer events
+├── scripts/
+│   └── generate_events.py               # Kafka event generator script for development & testing
 ├── kafka_certs/
 │   └── ca.pem                           # Aiven Kafka CA certificate stored in managed volume
 └── .github/
@@ -109,7 +111,39 @@ The bundle defines two targets:
   databricks bundle run fetch_currency_rates_job -t dev
   ```
 
-## 6. CI/CD Pipeline
+## 6. Kafka Event Generator (`scripts/`)
+
+The repository includes a utility script in the `scripts/` folder (`generate_events.py`) to simulate and stream transactional events directly into Aiven Kafka. This is useful for testing real-time ingestion in the Bronze `raw_events` table.
+
+### Features
+- Connects securely to Aiven Kafka using SASL-SCRAM authentication and SSL (`kafka_certs/ca.pem`).
+- Randomly generates JSON events containing:
+  - `event_id` (UUID)
+  - `customer_id` (range `1` to `--max-customer-id`)
+  - `amount` (random float between 10.0 and 500.0)
+  - `currency` (`USD`, `BYN`, or `EUR` weighted)
+  - `date` (current date)
+- Sends messages asynchronously with delivery reports and random throttling (10–20 seconds interval).
+
+### Example Usage
+
+1. **Install dependencies**:
+   ```bash
+   pip install -r scripts/requirements.txt
+   ```
+
+2. **Set required environment variables** (credentials for your Aiven Kafka cluster):
+   ```bash
+   export KAFKA_USER="your_kafka_username"
+   export KAFKA_PASSWORD="your_kafka_password"
+   ```
+
+3. **Run the generator**:
+   ```bash
+   python scripts/generate_events.py --max-customer-id 10 --topic-name dev_raw_events
+   ```
+
+## 7. CI/CD Pipeline
 The GitHub Actions workflow (`.github/workflows/deploy.yml`) automates deployment and integration testing:
 
 1. **Triggers**: Runs on push to `develop` or `master`, pull requests to `master`, or manual `workflow_dispatch`.
