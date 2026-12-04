@@ -1,0 +1,11 @@
+name = "telegram-webhook"
+main = "src/index.js"
+compatibility_date = "2026-08-20"
+upload_source_maps = true
+
+[observability]
+enabled = true
+
+[vars]
+WORKSPACE_URL = "https://dbc-a02cab6b-25f9.cloud.databricks.com"
+WEBHOOK_USER = "databricks"
