@@ -1,4 +1,5 @@
 from pyspark import pipelines as dp
+from pyspark.sql import Window
 import pyspark.sql.functions as F
 
 SCHEMA = (
@@ -38,18 +39,30 @@ def raw_events():
             F.col("timestamp"),
         )
         .select("parsed_data.*", "topic", "timestamp")
+        .withColumn("event_ts", F.to_timestamp("date"))
+        .withColumn("event_date", F.to_date("event_ts"))
+        .drop("date")
+        .withWatermark("event_ts", "24 hours")
+        .dropDuplicates(["event_id"])
     )
 
 
 @dp.table(name="enriched_events")
 def enriched_events():
     events = spark.readStream.table("raw_events")
-    rates = spark.read.table("currency_rates")
+
+    w = Window.partitionBy("currency").orderBy("rate_date")
+    rates = (
+        spark.read.table("currency_rates")
+        .withColumn("start_at", F.to_date("rate_date"))
+        .withColumn("end_at", F.lead("start_at").over(w))
+    )
 
     return events.join(
         rates,
         on=(events.currency == rates.currency)
-        & (F.to_date(events.date).cast("string") == rates.rate_date),
+        & (events.event_date >= rates.start_at)
+        & ((events.event_date < rates.end_at) | rates.end_at.isNull()),
         how="left",
     ).select(
         events.event_id,
@@ -57,5 +70,6 @@ def enriched_events():
         F.round(events.amount / F.coalesce(rates.rate, F.lit(1.0)), 2).alias(
             "amount_byn"
         ),
-        events.date,
+        events.event_ts,
+        events.event_date,
     )
