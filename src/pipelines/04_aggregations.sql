@@ -1,6 +1,6 @@
 CREATE OR REFRESH MATERIALIZED VIEW amount_by_date
 AS SELECT event_date, round(sum(amount_byn), 2) AS date_total_byn
-FROM enriched_events
+FROM events_enriched
 GROUP BY event_date;
 
 CREATE OR REFRESH MATERIALIZED VIEW customer_amount_by_date
@@ -8,8 +8,7 @@ AS
 SELECT
     e.customer_id,
     coalesce(
-        nullif(concat(c.first_name, ' ', c.last_name), ''),
-        c.name,
+        c.full_name,
         'Unknown/Deleted'
     ) AS full_name,
     c.country_code,
@@ -17,12 +16,12 @@ SELECT
     c.customer_tier,
     e.event_date AS date,
     round(sum(amount_byn), 2) AS date_total_byn
-FROM enriched_events e
+FROM events_enriched e
 LEFT JOIN customers c
     ON
         e.customer_id = c.customer_id
-        AND event_date >= __start_at
-        AND (event_date < __end_at OR __end_at IS null)
+        AND event_ts >= __start_at
+        AND (event_ts < __end_at OR __end_at IS null)
 GROUP BY
     e.customer_id,
     full_name,
@@ -35,10 +34,7 @@ CREATE OR REFRESH MATERIALIZED VIEW customers_current
 AS
 SELECT
     customer_id,
-    coalesce(
-        nullif(concat(first_name, ' ', last_name), ''),
-        name
-    ) AS full_name,
+    full_name,
     first_name,
     last_name,
     email,

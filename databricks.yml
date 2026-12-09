@@ -8,6 +8,8 @@ include:
   - resources/pipelines/customer_events.pipeline.yml
   - resources/jobs/fetch_currency_rates.job.yml
   - resources/jobs/customer_events.job.yml
+  - resources/alerts/phone_quarantine.alert.yml
+  - resources/alerts/rescued_data.alert.yml
 
 targets:
   dev:
