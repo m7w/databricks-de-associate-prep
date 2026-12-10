@@ -1,0 +1,7 @@
+customer_id,first_name,last_name,email,phone,address,country_code,customer_tier,operation,process_date
+1,Bob,Smith,bob.smith@example.com,+48-501-234-567,22 Odd st.,PL,VIP,UPDATE,2026-11-26T10:00:00Z
+3,Mike,Johnson,mike.j@example.com,+375-29-7654321,77 Palmer ave.,BY,STANDARD,UPDATE,2026-11-26T11:30:00Z
+4,Anna,Kowalska,anna.k@example.com,+48-600-111-222,10 Marszalkowska,PL,VIP,NEW,2026-11-26T12:00:00Z
+5,John,Doe,john.doe@example.com,12345-bad-phone,99 Broken rd.,US,STANDARD,NEW,2026-11-26T12:15:00Z
+6,Kate,Ivanova,kate.i@example.com,,55 Empty Phone st.,BY,STANDARD,NEW,2026-11-26T12:30:00Z
+

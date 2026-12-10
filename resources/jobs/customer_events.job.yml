@@ -11,6 +11,13 @@ resources:
         - task_key: run_customer_events_pipeline
           pipeline_task:
             pipeline_id: ${resources.pipelines.customer_events_pipeline.id}
+        - task_key: rescued_data_alert
+          depends_on:
+            - task_key: run_customer_events_pipeline
+          alert_task:
+            alert_id: ${resources.alerts.rescued_data_alert.id}
+            subscribers:
+              - destination_id: ${var.notification_webhook_id}
       webhook_notifications:
         on_success:
           - id: ${var.notification_webhook_id}

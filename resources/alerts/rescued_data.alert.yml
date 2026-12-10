@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=../../.dab-schema.json
+
+resources:
+  alerts:
+    rescued_data_alert:
+      warehouse_id: ${var.warehouse_id}
+      display_name: "Rescued Data Alert"
+      schedule:
+        quartz_cron_schedule: "0 0 9 * * ?"
+        timezone_id: UTC
+        pause_status: PAUSED
+      query_text: |
+        SELECT count(*) AS rescued_data_count
+        FROM ${var.catalog}.${resources.schemas.default_schema.name}.customer_updates
+        WHERE _rescued_data IS NOT null
+          AND ingested_at >= current_timestamp() - INTERVAL 1 HOUR
+      evaluation:
+        comparison_operator: GREATER_THAN
+        source:
+          name: rescued_data_count
+        threshold:
+          value:
+            double_value: 0
+        empty_result_state: OK
+        notification:
+          retrigger_seconds: 3600
+          notify_on_ok: true
+          subscriptions:
+            - destination_id: ${var.notification_webhook_id}
