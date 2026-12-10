@@ -9,15 +9,16 @@ This repository contains a hands-on Data Engineering project designed for prepar
 Data flows from real-time streaming sources and external object storage through Medallion layers (Bronze, Silver, Gold) processed via Lakeflow Spark Declarative Pipelines (SDP).
 
 - **Bronze Layer**:
-  - `raw_events`: Streaming table ingestion via Kafka stream (`read_kafka`) from the configured Kafka topic with SSL/SASL-SCRAM authentication, applying data quality expectations (`expect_or_drop` dropping rows where `currency` is not `'USD'` or `'BYN'`).
-  - `customer_updates`: Streaming table ingestion via Auto Loader (`read_files`) from Cloudflare R2 external locations containing customer CSV profiles.
+  - `events_raw` & `events_clean`: Streaming table ingestion via Kafka stream (`read_kafka`) with SSL/SASL-SCRAM authentication, applying robust data quality expectations (`expect_or_drop` for valid currencies, IDs, amounts, and event timestamps), watermarking, and deduplication.
+  - `customer_updates` & `customer_updates_clean` / `customer_updates_quarantine`: Auto Loader streaming ingestion from Cloudflare R2 with strict phone format validation (`phone RLIKE`), dropping invalid rows into a quarantine table for alerting.
   - `currency_rates`: Delta table storing daily exchange rates for `USD` and `EUR` relative to `BYN`, populated periodically via an orchestrated Python task.
 - **Silver Layer**:
-  - `enriched_events`: Streaming table joining `raw_events` with `currency_rates` (stream-static join) to normalize transaction amounts into `amount_byn`.
-  - `customers`: Streaming table populated via **Auto CDC / SCD Type 2** (`AUTO CDC INTO` / `APPLY CHANGES INTO`) from `customer_updates` keyed on `customer_id`, handling soft deletes (`APPLY AS DELETE WHEN operation = 'DELETE'`) and sequence ordering.
+  - `events_enriched`: Streaming table joining `events_clean` with `currency_rates` (via interval windowing) to normalize transaction amounts into `amount_byn`.
+  - `customers`: Streaming table populated via **Auto CDC / SCD Type 2** (`AUTO CDC INTO`) from `customer_updates_clean` keyed on `customer_id`, handling soft deletes (`APPLY AS DELETE WHEN operation = 'DELETE'`) and sequence ordering.
 - **Gold Layer**:
-  - `amount_by_date`: Materialized view aggregating total transaction amounts by date (`date_total_byn`).
-  - `customer_amount_by_date`: Materialized view joining `enriched_events` and `customers` (point-in-time SCD Type 2 lookup using `__start_at` and `__end_at`) to calculate daily totals per customer (`name`, `address`, `date`).
+  - `amount_by_date`: Materialized view aggregating total transaction amounts by event date (`date_total_byn`).
+  - `customer_amount_by_date`: Materialized view joining `events_enriched` and `customers` (point-in-time SCD Type 2 lookup) to calculate daily totals per customer.
+  - `customers_current`: Materialized view maintaining the latest active view of customer profiles (`__end_at IS null`).
 
 ### Data Flow Diagram (Mermaid)
 
@@ -33,30 +34,41 @@ graph TD
     subgraph BS["Databricks: Bronze & Silver Layers"]
         CR["Python Task: fetch_currency_rates"]
         CRD["Delta Table: currency_rates"]
-        RE["Streaming Table: raw_events"]
+        ER["Streaming Table: events_raw"]
+        EC["Streaming Table: events_clean"]
         CU["Streaming Table: customer_updates"]
-        EE["Streaming Table: enriched_events"]
+        CUC["Streaming Table: customer_updates_clean"]
+        CUQ["Streaming Table: customer_updates_quarantine"]
+        EE["Streaming Table: events_enriched"]
         C["Streaming Table: customers (SCD Type 2)"]
     end
 
     subgraph GLD["Databricks: Gold Layer & Alerting"]
         ABD["Materialized View: amount_by_date"]
         CAD["Materialized View: customer_amount_by_date"]
+        CC["Materialized View: customers_current"]
+        AL["Databricks Alerts (Quarantine / Rescued)"]
         CW["Cloudflare Worker (Telegram Webhook)"]
     end
 
     PG --> K
     R2 --> CU
-    K --> RE
+    CU --> CUC
+    CU --> CUQ
+    K --> ER
+    ER --> EC
     API --> CR
     CR --> CRD
-    RE --> EE
+    EC --> EE
     CRD --> EE
-    CU --> C
+    CUC --> C
     EE --> ABD
     EE --> CAD
     C --> CAD
-    GLD -. "Job Notifications" .-> CW
+    C --> CC
+    CUQ --> AL
+    EE -. "_rescued_data" .-> AL
+    AL -. "Job/Alert Notifications" .-> CW
 ```
 
 ### Pipeline Graph (Databricks Lakeflow UI)
@@ -84,9 +96,12 @@ graph TD
 │   ├── infrastructure.yml               # Unity Catalog schemas, managed volumes, secret scopes & external locations
 │   ├── pipelines/
 │   │   └── customer_events.pipeline.yml # Lakeflow SDP pipeline definition
-│   └── jobs/
-│       ├── customer_events.job.yml      # Lakeflow Job orchestrating the main pipeline (every 30 mins)
-│       └── fetch_currency_rates.job.yml # Lakeflow Job fetching currency rates daily at 08:00 UTC
+│   ├── jobs/
+│   │   ├── customer_events.job.yml      # Lakeflow Job orchestrating the main pipeline (every 30 mins)
+│   │   └── fetch_currency_rates.job.yml # Lakeflow Job fetching currency rates daily at 08:00 UTC
+│   └── alerts/
+│       ├── phone_quarantine.alert.yml   # Alert for bad/quarantined customer phones
+│       └── rescued_data.alert.yml       # Alert for rescued records in Auto Loader ingestion
 ├── scripts/
 │   ├── generate_events.py               # Kafka event generator script for development & testing
 │   └── requirements.txt                 # Python dependencies for scripts
