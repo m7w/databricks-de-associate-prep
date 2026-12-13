@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=../../.dab-schema.json
+
+resources:
+  jobs:
+    setup_abac:
+      name: setup_abac
+      tasks:
+        - task_key: setup_abac
+          sql_task:
+            parameters:
+              catalog_name: ${var.catalog}
+              schema_name: ${resources.schemas.default_schema.name}
+            warehouse_id: ${var.warehouse_id}
+            file:
+              path: ../../src/governance/setup_abac.sql

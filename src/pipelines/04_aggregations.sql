@@ -4,6 +4,9 @@ FROM events_enriched
 GROUP BY event_date;
 
 CREATE OR REFRESH MATERIALIZED VIEW customer_amount_by_date
+WITH ROW FILTER ${catalog_name}.${schema_name}.filter_customer_sales ON (
+    country_code
+)
 AS
 SELECT
     e.customer_id,
@@ -30,7 +33,19 @@ GROUP BY
     c.customer_tier,
     e.event_date;
 
-CREATE OR REFRESH MATERIALIZED VIEW customers_current
+CREATE OR REFRESH MATERIALIZED VIEW customers_current (
+    customer_id string,
+    full_name string,
+    first_name string,
+    last_name string,
+    email string MASK ${catalog_name}.${schema_name}.mask_email,
+    phone string,
+    country_code string,
+    address string,
+    customer_tier string,
+    source string,
+    updated_at timestamp
+)
 AS
 SELECT
     customer_id,

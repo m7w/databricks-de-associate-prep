@@ -1,2 +1,15 @@
 [sqruff]
 dialect = databricks
+templater = placeholder
+max_line_length = 120
+
+[sqruff:rules:capitalisation.identifiers]
+# Unquoted identifiers
+extended_capitalisation_policy = camel
+
+# Address : in `:catalog_name` и `:schema_name`
+[sqruff:templater:placeholder]
+param_style = colon
+
+[sqruff:layout:type:start_bracket]
+spacing_before = any
