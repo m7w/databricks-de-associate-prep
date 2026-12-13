@@ -17,8 +17,17 @@ Data flows from real-time streaming sources and external object storage through 
   - `customers`: Streaming table populated via **Auto CDC / SCD Type 2** (`AUTO CDC INTO`) from `customer_updates_clean` keyed on `customer_id`, handling soft deletes (`APPLY AS DELETE WHEN operation = 'DELETE'`) and sequence ordering.
 - **Gold Layer**:
   - `amount_by_date`: Materialized view aggregating total transaction amounts by event date (`date_total_byn`).
-  - `customer_amount_by_date`: Materialized view joining `events_enriched` and `customers` (point-in-time SCD Type 2 lookup) to calculate daily totals per customer.
-  - `customers_current`: Materialized view maintaining the latest active view of customer profiles (`__end_at IS null`).
+  - `customer_amount_by_date`: Materialized view joining `events_enriched` and `customers` (point-in-time SCD Type 2 lookup) to calculate daily totals per customer. **Row-level security** via `filter_customer_sales` restricts rows by `country_code`.
+  - `customers_current`: Materialized view maintaining the latest active view of customer profiles (`__end_at IS null`). **Column masking** via `mask_email` obfuscates `email` for non-privileged users.
+
+### Governance & Data Security Model
+
+The project demonstrates all four Unity Catalog data protection mechanisms without overlapping conflicts:
+
+- **Classic Row-Level Security (`ROW FILTER`)**: `filter_customer_sales` on `customer_amount_by_date` restricts `data_analysts` to `country_code = 'BY'`.
+- **Classic Column Masking (`COLUMN MASK`)**: `mask_email` on `customers_current.email` partially obfuscates email addresses for non-engineers.
+- **ABAC Column Masking (`CREATE POLICY ... COLUMN MASK`)**: Governed tag `pii` (`address`, `phone`) masks tagged columns across the catalog via `mask_pii` (`EXCEPT data_engineers`).
+- **ABAC Row-Level Security (`CREATE POLICY ... ROW FILTER`)**: Governed tag `sensitivity = 'tier'` on `customers_current.customer_tier` filters out `VIP` records for non-engineers via `filter_non_vip`.
 
 ### Data Flow Diagram (Mermaid)
 
@@ -86,8 +95,9 @@ graph TD
 │   └── telegram-webhook/                # Cloudflare Worker for Telegram job notification webhooks (see README.md inside for instructions)
 ├── databricks.yml                       # Main Declarative Automation Bundle configuration
 ├── docs/
-│   └── images/
-│       └── pipeline_dag.png             # Lakeflow pipeline DAG diagram
+│   ├── images/
+│   │   └── pipeline_dag.png             # Lakeflow pipeline DAG diagram
+│   └── notes.md                         # Technical notes: Kafka/SDP patterns, governance, streaming ops
 ├── kafka_certs/
 │   └── ca.pem                           # Aiven Kafka CA certificate stored in managed volume
 ├── README.md                            # Project documentation and guide
@@ -98,7 +108,8 @@ graph TD
 │   │   └── customer_events.pipeline.yml # Lakeflow SDP pipeline definition
 │   ├── jobs/
 │   │   ├── customer_events.job.yml      # Lakeflow Job orchestrating the main pipeline (every 30 mins)
-│   │   └── fetch_currency_rates.job.yml # Lakeflow Job fetching currency rates daily at 08:00 UTC
+│   │   ├── fetch_currency_rates.job.yml # Lakeflow Job fetching currency rates daily at 08:00 UTC
+│   │   └── setup_abac.job.yml           # Lakeflow Job applying ABAC governance policies
 │   └── alerts/
 │       ├── phone_quarantine.alert.yml   # Alert for bad/quarantined customer phones
 │       └── rescued_data.alert.yml       # Alert for rescued records in Auto Loader ingestion
@@ -107,7 +118,9 @@ graph TD
 │   └── requirements.txt                 # Python dependencies for scripts
 ├── src/
 │   ├── governance/
-│   │   └── setup_uc_grants.sql          # SQL script for granting Unity Catalog privileges
+│   │   ├── setup_uc_grants.sql          # SQL script for granting Unity Catalog privileges
+│   │   ├── setup_uc_functions.sql       # SQL script for row filters & column masking functions
+│   │   └── setup_abac.sql               # SQL script applying governed tags, row filters & column masks
 │   ├── pipelines/
 │   │   ├── 02_customers_scd2.sql        # Silver customer SCD Type 2 CDC flow & source
 │   │   ├── 03_events.py                 # Bronze raw_events (Kafka stream) & enriched_events
@@ -118,6 +131,9 @@ graph TD
     ├── customers/                       # Test CSV files for customer profiles
     └── events/                          # Test CSV files for customer events
 ```
+
+- [Telegram Webhook Setup](cloudflare/telegram-webhook/README.md) — Cloudflare Worker configuration for job & alert notifications.
+- [Engineering Notes & Lessons Learned](docs/notes.md) — Notes on Lakeflow SDP, Auto Loader, RocksDB, and Unity Catalog Governance.
 
 ## 4. Tech Stack
 
@@ -130,7 +146,7 @@ graph TD
 - **Cloudflare Workers**: Telegram webhook.
 - **GitHub Actions**: Automated CI/CD pipelines for bundle validation, deployment, R2 test data syncing, secret provisioning, and pipeline integration tests.
 
-## 5 Unity Catalog & Access Setup
+## 5. Unity Catalog & Access Setup
 
 Before deploying the bundle via GitHub Actions or running pipelines manually, configure the required groups and Unity Catalog permissions using the UI (Account Console / Workspace Settings) rather than legacy workspace-local groups:
 
@@ -140,13 +156,21 @@ Before deploying the bundle via GitHub Actions or running pipelines manually, co
    - Add your developer accounts **and the GitHub Actions Service Principal** to this group.
    - *(Optional)* Grant the group workspace access and permissions to manage the Declarative Automation Bundle / Secret Scopes.
 
-2. **Create the Cloudflare R2 Storage Credential:**
+2. **Create the `data_analysts` group:**
+   - Create a group named `data_analysts` for read-only access to Gold layer tables.
+   - Add analyst accounts to this group.
+
+3. **Create the Cloudflare R2 Storage Credential:**
    - Go to **Catalog Explorer → Manage → Credentials → Create credential**.
    - Create a Storage Credential named `r2_bucket_cred` using your Cloudflare R2 Account ID, Access Key ID and Secret Access Key.
 
-3. **Grant Unity Catalog privileges:**
-   - Open the **Databricks SQL Editor** as a Account/Workspace Admin.
-   - Run [`src/governance/setup_uc_grants.sql`](src/governance/setup_uc_grants.sql) to grant catalog, schema, volume, and external location privileges to the `data_engineers` group.
+4. **Grant Unity Catalog privileges & create Governed Tags:**
+   - Open the **Databricks SQL Editor** as an Account/Workspace Admin.
+   - Run [`src/governance/setup_uc_grants.sql`](src/governance/setup_uc_grants.sql) to:
+     - Grant catalog (`USE CATALOG`, `CREATE SCHEMA`, `MANAGE`), volume, and external location privileges to `data_engineers`.
+     - Create account-level **Governed Tags** (`pii`, `sensitivity`) and grant `ASSIGN` to `data_engineers`.
+     - Grant `USE CATALOG`, `USE SCHEMA`, and Gold-layer `SELECT` privileges to `data_analysts`.
+   - *(Note: `setup_uc_functions.sql` runs automatically as the first task of `customer_events_job`, and `setup_abac.sql` is executed via the `setup_abac` Lakeflow Job after the pipeline tables are created.)*
 
 ## 6. Configuration & Deployment (DAB)
 
@@ -183,6 +207,7 @@ The bundle defines two targets:
   ```bash
   databricks bundle run customer_events_job -t dev
   databricks bundle run fetch_currency_rates_job -t dev
+  databricks bundle run setup_abac -t dev
   ```
 
 ## 7. Kafka Event Generator (`scripts/`)
@@ -232,6 +257,9 @@ The GitHub Actions workflow (`.github/workflows/deploy.yml`) automates deploymen
    - Syncs test customer CSVs to Cloudflare R2 external storage bucket.
    - Uploads Kafka CA certificates (`ca.pem`) to the Databricks managed volume.
    - Provisions required secrets (`kafka_user`, `kafka_password`, `currencybeacon_api_key`) into the Databricks secret scope.
-   - Triggers integration test execution (`fetch_currency_rates_job` and `customer_events_job`).
+   - Triggers integration test execution in sequence:
+     1. `fetch_currency_rates_job` — populates currency rates
+     2. `customer_events_job` — runs main pipeline (includes `setup_uc_functions` task)
+     3. `setup_abac` — applies ABAC governance policies (governed tags, row filters, column masks)
 3. **`deploy-prod` Job** (on `master` branch push):
    - Validates bundle configuration and deploys to `prod` target under GitHub `production` environment protection rules.
