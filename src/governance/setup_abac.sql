@@ -3,6 +3,7 @@ USE SCHEMA IDENTIFIER(:schema_name);
 
 SET TAG ON COLUMN customer_amount_by_date.address `pii` = `address`;
 SET TAG ON COLUMN customers_current.address `pii` = `address`;
+SET TAG ON COLUMN customers_current.phone `pii` = `phone`;
 SET TAG ON COLUMN customers_current.customer_tier `sensitivity` = `tier`;
 
 CREATE OR REPLACE FUNCTION mask_pii (pii STRING, first_num INT) RETURNS STRING
