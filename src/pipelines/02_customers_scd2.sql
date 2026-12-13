@@ -11,7 +11,10 @@ FROM STREAM read_files(
     header => true,
     inferColumnTypes => false,
     schemaEvolutionMode => 'addNewColumns',
-    schemaHints => 'first_name STRING, last_name STRING, email STRING, phone STRING, country_code STRING, customer_tier STRING'
+    schemaHints => (
+        'first_name STRING, last_name STRING, email STRING, ' ||
+        'phone STRING, country_code STRING, customer_tier STRING'
+    )
 );
 
 CREATE TEMPORARY VIEW customer_updates_validated

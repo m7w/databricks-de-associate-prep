@@ -71,10 +71,14 @@ jobs:
           databricks secrets put-secret ${SCOPE} currencybeacon_api_key \
             --string-value "${{ secrets.CURRENCYBEACON_API_KEY}}"
 
-      - name: Run Pipeline Integration Test
-        run: |
-          databricks bundle run fetch_currency_rates_job -t dev
-          databricks bundle run customer_events_job -t dev
+      - name: Fetch Currency Rates
+        run: databricks bundle run fetch_currency_rates_job -t dev
+
+      - name: Run Customer Events Pipeline
+        run: databricks bundle run customer_events_job -t dev
+
+      - name: Apply ABAC Governance Policies
+        run: databricks bundle run setup_abac -t dev
 
   deploy-prod:
     if: github.ref == 'refs/heads/master'
