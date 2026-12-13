@@ -21,7 +21,11 @@ GRANT ASSIGN ON GOVERNED TAG pii TO `data_engineers`;
 CREATE GOVERNED TAG sensitivity VALUES ('tier');
 GRANT ASSIGN ON GOVERNED TAG sensitivity TO `data_engineers`;
 
--- 5. Rights for Gold to data_analytics
+-- 5. Create policies permission
+GRANT MANAGE ON CATALOG prep_dev TO `data_engineers`;
+GRANT MANAGE ON CATALOG prep_prod TO `data_engineers`;
+
+-- 6. Rights for Gold to data_analytics
 GRANT USE CATALOG ON CATALOG prep_prod TO `data_analysts`;
 GRANT USE SCHEMA ON SCHEMA prep_prod.default TO `data_analysts`;
 GRANT SELECT ON TABLE prep_prod.default.customers_current TO `data_analysts`;
