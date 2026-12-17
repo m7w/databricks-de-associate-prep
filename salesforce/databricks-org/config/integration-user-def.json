@@ -1,0 +1,13 @@
+{
+  "LastName": "Integration",
+  "Email": "integration@example.com",
+  "Alias": "apiint",
+  "TimeZoneSidKey": "Europe/Minsk",
+  "LocaleSidKey": "en_US",
+  "EmailEncodingKey": "UTF-8",
+  "LanguageLocaleKey": "en_US",
+  "ProfileName": "Minimum Access - API Only Integrations",
+  "permsets": [
+    "Contacts_Access"
+  ]
+}

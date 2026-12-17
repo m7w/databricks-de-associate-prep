@@ -1,0 +1,15 @@
+{
+  "orgName": "Contacts Integration Org",
+  "edition": "Developer",
+  "features": [
+    "API"
+  ],
+  "settings": {
+    "securitySettings": {
+      "enableAdminLoginAsAnyUser": true
+    },
+    "mobileSettings": {
+      "enableS1EncryptedStoragePref2": false
+    }
+  }
+}
