@@ -1,1 +1,7 @@
+certifi==2026.11.20
+charset-normalizer==3.5.3
 confluent-kafka==2.15.1
+idna==3.22
+python-dotenv==1.2.4
+requests==2.34.2
+urllib3==2.8.1
