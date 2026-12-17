@@ -5,6 +5,7 @@ bundle:
 include:
   - resources/variables.yml
   - resources/infrastructure.yml
+  - resources/pipelines/salesforce_ingestion.pipeline.yml
   - resources/pipelines/customer_events.pipeline.yml
   - resources/jobs/fetch_currency_rates.job.yml
   - resources/jobs/setup_abac.job.yml

@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=../../.dab-schema.json
+
+resources:
+  pipelines:
+    salesforce_ingestion_pipeline:
+      name: salesforce_ingestion_pipeline
+      catalog: ${var.catalog}
+      schema: ${var.schema}
+      channel: CURRENT
+      ingestion_definition:
+        connection_name: salesforce
+        source_type: SALESFORCE
+        objects:
+          - table:
+              destination_catalog: ${var.catalog}
+              destination_schema: ${resources.schemas.default_schema.name}
+              destination_table: sf_contact
+              source_schema: objects
+              source_table: Contact
+              table_configuration: {}

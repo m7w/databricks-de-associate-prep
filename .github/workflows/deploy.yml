@@ -39,6 +39,19 @@ jobs:
         run: |
           databricks bundle validate
 
+      - name: Create/Update Salesforce Connection
+        run: |
+          jq --arg secret "${{ secrets.SF_CLIENT_SECRET }}" \
+            '.options.client_secret = $secret' \
+            resources/salesforce_connection.json > "$RUNNER_TEMP/sf_conn.json"
+
+          if databricks connections get salesforce > /dev/null 2>&1; then
+            databricks connections update salesforce --json @"$RUNNER_TEMP/sf_conn.json"
+          else
+            databricks connections create --json @"$RUNNER_TEMP/sf_conn.json"
+          fi
+          rm -f "$RUNNER_TEMP/sf_conn.json"
+
       - name: Deploy Bundle
         run: |
           databricks bundle deploy -t dev --auto-approve
@@ -70,6 +83,8 @@ jobs:
             --string-value "${{ secrets.KAFKA_PASSWORD }}"
           databricks secrets put-secret ${SCOPE} currencybeacon_api_key \
             --string-value "${{ secrets.CURRENCYBEACON_API_KEY}}"
+          databricks secrets put-secret ${SCOPE} sf_client_secret \
+            --string-value "${{ secrets.SF_CLIENT_SECRET }}"
 
       - name: Fetch Currency Rates
         run: databricks bundle run fetch_currency_rates_job -t dev
@@ -96,6 +111,19 @@ jobs:
         run: |
           databricks bundle validate
 
+      - name: Create/Update Salesforce Connection
+        run: |
+          jq --arg secret "${{ secrets.SF_CLIENT_SECRET }}" \
+            '.options.client_secret = $secret' \
+            resources/salesforce_connection.json > "$RUNNER_TEMP/sf_conn.json"
+
+          if databricks connections get salesforce > /dev/null 2>&1; then
+            databricks connections update salesforce --json @"$RUNNER_TEMP/sf_conn.json"
+          else
+            databricks connections create --json @"$RUNNER_TEMP/sf_conn.json"
+          fi
+          rm -f "$RUNNER_TEMP/sf_conn.json"
+
       - name: Deploy Bundle
         run: |
           databricks bundle deploy -t prod --auto-approve
@@ -117,3 +145,5 @@ jobs:
             --string-value "${{ secrets.KAFKA_PASSWORD }}"
           databricks secrets put-secret ${SCOPE} currencybeacon_api_key \
             --string-value "${{ secrets.CURRENCYBEACON_API_KEY}}"
+          databricks secrets put-secret ${SCOPE} sf_client_secret \
+            --string-value "${{ secrets.SF_CLIENT_SECRET }}"

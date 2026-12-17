@@ -1,0 +1,6 @@
+customer_id,first_name,last_name,email,phone,country_code,address,customer_tier,operation,process_date,extra_unexpected_col
+8,,,,,,,,DELETE,,
+9,,,,,,,,DELETE,,
+10,,,,,,,,DELETE,,
+11,Alexey,Smirnov,alexey@example.com,+375-29-5551122,BY,"Minsk, Nezavisimosti 15",STANDARD,UPSERT,2026-12-16 23:55:00,unexpected_value
+12,Elena,Kuznetsova,elena@example.com,+375-29-5553344,BY,,VIP,UPSERT,2026-12-16 23:55:00,
