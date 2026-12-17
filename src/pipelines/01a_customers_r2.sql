@@ -10,7 +10,8 @@ FROM STREAM read_files(
     format => 'csv',
     header => true,
     inferColumnTypes => false,
-    schemaEvolutionMode => 'addNewColumns',
+    schemaEvolutionMode => 'rescue',
+    unescapedQuoteHandling => 'RAISE_ERROR',
     schemaHints => (
         'first_name STRING, last_name STRING, email STRING, ' ||
         'phone STRING, country_code STRING, customer_tier STRING'
@@ -42,13 +43,22 @@ SELECT
     (phone IS null AND first_name IS null AND name IS NOT null) AS is_legacy
 FROM STREAM customer_updates;
 
-CREATE OR REFRESH STREAMING TABLE customer_updates_clean (
+CREATE TEMPORARY VIEW customer_updates_clean (
     CONSTRAINT valid_customer_phone
     EXPECT (
-        operation = 'DELETE'
-        OR is_valid_phone
+        coalesce(operation, '') = 'DELETE'
         OR is_legacy
+        OR is_valid_phone
     )
+    ON VIOLATION DROP ROW,
+    CONSTRAINT valid_customer_id
+    EXPECT (customer_id IS NOT null)
+    ON VIOLATION DROP ROW,
+    CONSTRAINT valid_full_name
+    EXPECT (coalesce(operation, '') = 'DELETE' OR full_name IS NOT null)
+    ON VIOLATION DROP ROW,
+    CONSTRAINT valid_address
+    EXPECT (coalesce(operation, '') = 'DELETE' OR address IS NOT null)
     ON VIOLATION DROP ROW,
     CONSTRAINT valid_process_date
     EXPECT (is_valid_process_date)
@@ -60,34 +70,5 @@ SELECT
         process_date,
         process_date_ts
     ),
-    process_date_ts AS process_date
+    coalesce(process_date_ts, current_timestamp()) AS process_date
 FROM STREAM customer_updates_validated;
-
-CREATE OR REFRESH STREAMING TABLE customer_updates_quarantine
-AS
-SELECT
-    * EXCEPT (
-        process_date_ts, is_valid_phone, is_valid_process_date, is_legacy
-    ),
-    CASE
-        WHEN NOT is_valid_process_date THEN 'Invalid process date'
-        WHEN phone IS null THEN 'Missing phone number'
-        ELSE 'Invalid phone format'
-    END AS quarantine_reason,
-    current_timestamp() AS quarantined_at
-FROM STREAM customer_updates_validated
-WHERE
-    (coalesce(operation, '') != 'DELETE' AND NOT (is_valid_phone OR is_legacy))
-    OR NOT is_valid_process_date
-;
-
-CREATE OR REFRESH STREAMING TABLE customers;
-
-CREATE FLOW customers_scd2_flow AS
-AUTO CDC INTO customers
-FROM STREAM customer_updates_clean
-KEYS (customer_id)
-APPLY AS DELETE WHEN operation = 'DELETE'
-SEQUENCE BY process_date
-COLUMNS * EXCEPT (operation, is_valid_phone, is_valid_process_date, is_legacy)
-STORED AS SCD TYPE 2;

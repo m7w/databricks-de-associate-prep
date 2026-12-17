@@ -1,0 +1,10 @@
+{
+  "name": "salesforce",
+  "connection_type": "SALESFORCE",
+  "comment": "Salesforce connection",
+  "options": {
+    "client_id": "3MVG94bpcMC_ekBiZy6TUnreB20JbSGWiIWgLOr5.imVTePR_6bJOjHtepjefgQK5Zjt2KXliFxJdivbOxSCz",
+    "client_secret": "",
+    "instance_url": "https://orgfarm-b05c24fbc0-dev-ed.develop.my.salesforce.com"
+  }
+}

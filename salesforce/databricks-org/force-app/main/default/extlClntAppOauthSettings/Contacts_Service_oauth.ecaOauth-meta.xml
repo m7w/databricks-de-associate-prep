@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ExtlClntAppOauthSettings xmlns="http://soap.sforce.com/2006/04/metadata">
+  <commaSeparatedOauthScopes>Api, RefreshToken</commaSeparatedOauthScopes>
+  <externalClientApplication>Contacts_Service</externalClientApplication>
+  <isFirstPartyAppEnabled>false</isFirstPartyAppEnabled>
+  <label>Contacts_Service_oauth</label>
+</ExtlClntAppOauthSettings>
