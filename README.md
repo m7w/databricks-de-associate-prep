@@ -10,11 +10,12 @@ Data flows from real-time streaming sources and external object storage through 
 
 - **Bronze Layer**:
   - `events_raw` & `events_clean`: Streaming table ingestion via Kafka stream (`read_kafka`) with SSL/SASL-SCRAM authentication, applying robust data quality expectations (`expect_or_drop` for valid currencies, IDs, amounts, and event timestamps), watermarking, and deduplication.
-  - `customer_updates` & `customer_updates_clean` / `customer_updates_quarantine`: Auto Loader streaming ingestion from Cloudflare R2 with strict phone format validation (`phone RLIKE`), dropping invalid rows into a quarantine table for alerting.
+  - `customer_updates` (Streaming Table via Auto Loader from Cloudflare R2 with `schemaEvolutionMode => 'rescue'`, `unescapedQuoteHandling => 'RAISE_ERROR'`, and strict NOT NULL / format expectations) with temporary validation/quarantine views (`customer_updates_clean`, `customer_updates_quarantine`).
+  - `sf_contact` & `contacts_clean` (Temporary View): Contact data ingested from Salesforce via Lakeflow Connect, synchronizing customer profiles and tiers.
   - `currency_rates`: Delta table storing daily exchange rates for `USD` and `EUR` relative to `BYN`, populated periodically via an orchestrated Python task.
 - **Silver Layer**:
   - `events_enriched`: Streaming table joining `events_clean` with `currency_rates` (via interval windowing) to normalize transaction amounts into `amount_byn`.
-  - `customers`: Streaming table populated via **Auto CDC / SCD Type 2** (`AUTO CDC INTO`) from `customer_updates_clean` keyed on `customer_id`, handling soft deletes (`APPLY AS DELETE WHEN operation = 'DELETE'`) and sequence ordering.
+  - `customers`: Streaming table populated via **Auto CDC / SCD Type 2** (`AUTO CDC INTO`) from combined R2 and Salesforce sources keyed on `customer_id`, handling soft deletes (`APPLY AS DELETE WHEN operation = 'DELETE'`) and sequence ordering.
 - **Gold Layer**:
   - `amount_by_date`: Materialized view aggregating total transaction amounts by event date (`date_total_byn`).
   - `customer_amount_by_date`: Materialized view joining `events_enriched` and `customers` (point-in-time SCD Type 2 lookup) to calculate daily totals per customer. **Row-level security** via `filter_customer_sales` restricts rows by `country_code`.
@@ -35,7 +36,9 @@ The project demonstrates all four Unity Catalog data protection mechanisms witho
 graph TD
     subgraph EXT["External Sources"]
         R2["Cloudflare R2 (Customer CSVs)"]
+        SF["Salesforce (Contacts)"]
         PG["Python Event Generator"]
+        CW_K["Cloudflare Worker Kafka Generator"]
         K["Aiven Kafka"]
         API["CurrencyBeacon API"]
     end
@@ -46,8 +49,10 @@ graph TD
         ER["Streaming Table: events_raw"]
         EC["Streaming Table: events_clean"]
         CU["Streaming Table: customer_updates"]
-        CUC["Streaming Table: customer_updates_clean"]
+        CUC["Temporary View: customer_updates_clean"]
         CUQ["Streaming Table: customer_updates_quarantine"]
+        SFS["Streaming Table: sf_contact"]
+        SFC["Temporary View: contacts_clean"]
         EE["Streaming Table: events_enriched"]
         C["Streaming Table: customers (SCD Type 2)"]
     end
@@ -61,9 +66,12 @@ graph TD
     end
 
     PG --> K
+    CW_K --> K
     R2 --> CU
     CU --> CUC
     CU --> CUQ
+    SF --> SFS
+    SFS --> SFC
     K --> ER
     ER --> EC
     API --> CR
@@ -71,6 +79,7 @@ graph TD
     EC --> EE
     CRD --> EE
     CUC --> C
+    SFC --> C
     EE --> ABD
     EE --> CAD
     C --> CAD
@@ -92,7 +101,8 @@ graph TD
 │   └── workflows/
 │       └── deploy.yml                   # GitHub Actions CI/CD deployment & integration test pipeline
 ├── cloudflare/
-│   └── telegram-webhook/                # Cloudflare Worker for Telegram job notification webhooks (see README.md inside for instructions)
+│   ├── aiven-kafka-generator/           # Cloudflare Worker for continuous event generation to Aiven Kafka (see [docs](cloudflare/aiven-kafka-generator/README.md))
+│   └── telegram-webhook/                # Cloudflare Worker for Telegram job notification webhooks (see [docs](cloudflare/telegram-webhook/README.md))
 ├── databricks.yml                       # Main Declarative Automation Bundle configuration
 ├── docs/
 │   ├── images/
@@ -104,8 +114,10 @@ graph TD
 ├── resources/
 │   ├── variables.yml                    # Bundle variables definition
 │   ├── infrastructure.yml               # Unity Catalog schemas, managed volumes, secret scopes & external locations
+│   ├── salesforce_connection.json       # Salesforce connection definition for Lakeflow Connect
 │   ├── pipelines/
-│   │   └── customer_events.pipeline.yml # Lakeflow SDP pipeline definition
+│   │   ├── customer_events.pipeline.yml # Lakeflow SDP pipeline definition (Events, R2 customers & aggregation)
+│   │   └── salesforce_ingestion.pipeline.yml # Lakeflow Connect pipeline for Salesforce Contacts ingestion
 │   ├── jobs/
 │   │   ├── customer_events.job.yml      # Lakeflow Job orchestrating the main pipeline (every 30 mins)
 │   │   ├── fetch_currency_rates.job.yml # Lakeflow Job fetching currency rates daily at 08:00 UTC
@@ -113,18 +125,22 @@ graph TD
 │   └── alerts/
 │       ├── phone_quarantine.alert.yml   # Alert for bad/quarantined customer phones
 │       └── rescued_data.alert.yml       # Alert for rescued records in Auto Loader ingestion
+├── salesforce/
+│   └── databricks-org/                  # Salesforce project metadata & setup 
 ├── scripts/
 │   ├── generate_events.py               # Kafka event generator script for development & testing
 │   └── requirements.txt                 # Python dependencies for scripts
 ├── src/
 │   ├── governance/
-│   │   ├── setup_uc_grants.sql          # SQL script for granting Unity Catalog privileges
+│   │   ├── setup_uc_grants.sql          # SQL script for granting Unity Catalog privileges & CREATE CONNECTION
 │   │   ├── setup_uc_functions.sql       # SQL script for row filters & column masking functions
 │   │   └── setup_abac.sql               # SQL script applying governed tags, row filters & column masks
 │   ├── pipelines/
-│   │   ├── 02_customers_scd2.sql        # Silver customer SCD Type 2 CDC flow & source
-│   │   ├── 03_events.py                 # Bronze raw_events (Kafka stream) & enriched_events
-│   │   └── 04_aggregations.sql          # Gold materialized views & aggregations
+│   │   ├── 01a_customers_r2.sql         # Silver customer updates & quarantine flow from R2 Auto Loader
+│   │   ├── 01b_customers_sf.sql         # Silver Salesforce contacts integration flow
+│   │   ├── 01c_customers_scd2.sql       # Silver customer SCD Type 2 CDC flow combining R2 and Salesforce
+│   │   ├── 02_events.py                 # Bronze raw_events (Kafka stream) & enriched_events
+│   │   └── 03_aggregations.sql          # Gold materialized views & aggregations
 │   └── tasks/
 │       └── fetch_currency_rates.py      # Python script fetching daily rates from CurrencyBeacon API & merging into Delta
 └── test_data/
@@ -132,7 +148,10 @@ graph TD
     └── events/                          # Test CSV files for customer events
 ```
 
+- [Salesforce Project Setup](salesforce/databricks-org/README.md) - Salesforce Project to integration
 - [Telegram Webhook Setup](cloudflare/telegram-webhook/README.md) — Cloudflare Worker configuration for job & alert notifications.
+- [Aiven Kafka Generator](cloudflare/aiven-kafka-generator/README.md) - Cloudflare Worker for kafka generator
+- [Local Kafka Generator](scripts/README.md) - Local python kafka generator
 - [Engineering Notes & Lessons Learned](docs/notes.md) — Notes on Lakeflow SDP, Auto Loader, RocksDB, and Unity Catalog Governance.
 
 ## 4. Tech Stack
@@ -142,8 +161,8 @@ graph TD
 - **Lakeflow Jobs**: Workflow orchestration, scheduling (Quartz cron), and notification webhooks.
 - **Unity Catalog**: Unified governance managing catalogs (`prep_dev`, `prep_prod`), schemas, managed volumes (`files`), secret scopes, and external storage locations.
 - **Aiven Kafka**: Real-time event streaming source secured with SASL-SCRAM and SSL.
-- **Cloudflare R2**: Object storage integration for customer profile ingestion via Auto Loader.
-- **Cloudflare Workers**: Telegram webhook.
+- **Salesforce (`salesforce/databricks-org`)**: Salesforce metadata for Contact integration, OAuth M2M Client Credentials app, and sample data seeding.
+- **Cloudflare Workers (`cloudflare/`)**: Serverless components for Telegram notifications (`telegram-webhook`) and continuous Kafka event generation (`aiven-kafka-generator`).
 - **GitHub Actions**: Automated CI/CD pipelines for bundle validation, deployment, R2 test data syncing, secret provisioning, and pipeline integration tests.
 
 ## 5. Unity Catalog & Access Setup
@@ -217,9 +236,10 @@ The repository includes a utility script in the `scripts/` folder (`generate_eve
 ### Features
 
 - Connects securely to Aiven Kafka using SASL-SCRAM authentication and SSL (`kafka_certs/ca.pem`).
+- Connects to Salesforce to get Contact Ids for generation
 - Randomly generates JSON events containing:
   - `event_id` (UUID)
-  - `customer_id` (range `1` to `--max-customer-id`)
+  - `customer_id` (combined from numeric range and active Salesforce Contact IDs)
   - `amount` (random float between 10.0 and 500.0)
   - `currency` (`USD`, `BYN`, or `EUR` weighted)
   - `date` (current date)
@@ -227,26 +247,20 @@ The repository includes a utility script in the `scripts/` folder (`generate_eve
 
 ### Example Usage
 
-1. **Install dependencies**:
+See [README.md](scripts/README.md) for further instructions
 
-   ```bash
-   pip install -r scripts/requirements.txt
-   ```
+## 8. Salesforce Integration Setup (`salesforce/databricks-org/`)
 
-2. **Set required environment variables** (credentials for your Aiven Kafka cluster):
+The repository includes a Salesforce project (`salesforce/databricks-org/`) containing custom fields (`Customer_Tier__c`), a restrictive permission set (`Contacts_Access`), and an External Client App (`Contacts_Service`) configured for OAuth 2.0 Client Credentials flow.
 
-   ```bash
-   export KAFKA_USER="your_kafka_username"
-   export KAFKA_PASSWORD="your_kafka_password"
-   ```
+See [README.md](salesforce/databricks-org/README.md) for the deployment instructions
 
-3. **Run the generator**:
+## 9. Cloudflare Workers Setup (`cloudflare/`)
 
-   ```bash
-   python scripts/generate_events.py --max-customer-id 10 --topic-name dev_raw_events
-   ```
+- **Aiven Kafka Generator (`cloudflare/aiven-kafka-generator/`)**: Continuous event generation worker. See [`cloudflare/aiven-kafka-generator/README.md`](cloudflare/aiven-kafka-generator/README.md).
+- **Telegram Webhook (`cloudflare/telegram-webhook/`)**: Bridges Databricks SQL webhook notifications to Telegram. See [`cloudflare/telegram-webhook/README.md`](cloudflare/telegram-webhook/README.md).
 
-## 8. CI/CD Pipeline
+## 10. CI/CD Pipeline
 
 The GitHub Actions workflow (`.github/workflows/deploy.yml`) automates deployment and integration testing:
 
@@ -254,6 +268,7 @@ The GitHub Actions workflow (`.github/workflows/deploy.yml`) automates deploymen
 2. **`deploy-dev` Job** (on `develop` branch or PR):
    - Validates bundle configuration (`databricks bundle validate`).
    - Deploys bundle to `dev` target (`databricks bundle deploy -t dev --auto-approve`).
+   - Automatically creates or updates the Unity Catalog Connection for Salesforce via `jq` + `databricks connections` using `SF_CLIENT_SECRET`.
    - Syncs test customer CSVs to Cloudflare R2 external storage bucket.
    - Uploads Kafka CA certificates (`ca.pem`) to the Databricks managed volume.
    - Provisions required secrets (`kafka_user`, `kafka_password`, `currencybeacon_api_key`) into the Databricks secret scope.
@@ -262,4 +277,4 @@ The GitHub Actions workflow (`.github/workflows/deploy.yml`) automates deploymen
      2. `customer_events_job` — runs main pipeline (includes `setup_uc_functions` task)
      3. `setup_abac` — applies ABAC governance policies (governed tags, row filters, column masks)
 3. **`deploy-prod` Job** (on `master` branch push):
-   - Validates bundle configuration and deploys to `prod` target under GitHub `production` environment protection rules.
+   - Validates bundle configuration and deploys to `prod` target under GitHub `production` environment protection rules (including automated UC Salesforce connection provisioning).

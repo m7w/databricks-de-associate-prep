@@ -366,3 +366,42 @@ In large-scale production (millions to billions of rows), Full Refresh during sc
   * Child privilege `MANAGE ACCESS CONTROL` cannot be granted directly—exists solely to be revoked via ABAC `DENY` policies.
 * **Non-Admin Consumer Access (`data_analysts`):** Beyond `USE CATALOG`, `USE SCHEMA`, `SELECT` on Gold views, analysts need **`Databricks SQL access`** entitlement and **`CAN USE`** on SQL Warehouse.
 * **Parameterizing `sql_task` in DAB:** Standalone SQL scripts via DAB `sql_task` don't expand pipeline `${catalog}`/`${schema}` placeholders; pass explicit `parameters:` in YAML and bind via `USE CATALOG IDENTIFIER(:catalog_name); USE SCHEMA IDENTIFIER(:schema_name);`.
+
+## Salesforce Integration (Lakeflow Connect) & Multi-Source SCD Type 2
+
+### 1. Why `History tracking = OFF` in the Connector + `readChangeFeed = true`
+
+When ingesting Salesforce `Contact` via a Lakeflow Connect managed ingestion pipeline, history management should be separated between the landing layer and the target Silver SCD2 dimension:
+
+* **With `History tracking = ON` (SCD Type 2 in the connector):** The connector maintains history (`__START_AT`, `__END_AT`) directly inside the landing table (`sf_contact`). Since the downstream `customers` table already implements SCD Type 2 via `AUTO CDC`, enabling history tracking at the connector level introduces redundant versioning and conflicts with `__START_AT` / `__END_AT` system columns when merging R2 and Salesforce streams.
+* **With `History tracking = OFF` (SCD Type 1 in the connector):** `sf_contact` is maintained as a current-state snapshot (one active row per `Id`), and incremental changes are applied in place by the connector via Delta `MERGE` (`UPDATE` / `DELETE`).
+
+### 2. Reading Mutable Tables in Lakeflow Declarative Pipelines (Delta CDF)
+
+By default, `STREAM <table>` in Spark Structured Streaming operates in **append-only** mode and expects only `INSERT` commits. As soon as the managed connector executes an in-place `MERGE` (`UPDATE` or `DELETE`) on `sf_contact`, a standard append-only stream fails with `DELTA_SOURCE_TABLE_IGNORE_CHANGES`.
+
+To consume updates and deletes from a mutable landing table in SDP/DLT, enable **Delta Change Data Feed (CDF)** on the stream reader:
+
+* **In SQL:** `FROM STREAM sf_contact WITH (readChangeFeed=true)` (documented under SDP `CREATE STREAMING TABLE` Read Options; note that `table_changes()` is batch-only and does not support the `STREAM` keyword).
+* **In Python:** `spark.readStream.option("readChangeFeed", "true").table("sf_contact")`.
+* **Filtering CDF Events:** For every updated row, CDF emits both `update_preimage` (before state) and `update_postimage` (after state). Downstream `AUTO CDC` flows must filter out `update_preimage` to avoid duplicate or out-of-order records:
+  `WHERE _change_type IN ('insert', 'update_postimage', 'delete')`.
+
+### 3. Merging Multiple Sources into a Single SCD Type 2 Table (`CREATE FLOW`)
+
+To combine two independent ingestion streams (`r2` CSV and `salesforce` Contact) into a single target SCD2 table (`customers`) and a unified quarantine table (`customer_updates_quarantine`):
+
+1. Declare the target streaming table without a query: `CREATE OR REFRESH STREAMING TABLE customers;`.
+2. Attach a dedicated `CREATE FLOW <flow_name> AS AUTO CDC INTO customers ...` statement for each upstream source.
+3. **Semantic Alignment:** Normalize both streams to a shared schema (`customer_id`, `full_name`, `first_name`, `last_name`, `email`, `phone`, `country_code`, `address`, `customer_tier`, `source`, `operation`, `process_date`) before entering `AUTO CDC`, mapping Salesforce `IsDeleted` to `operation` (`'DELETE'` / `'UPSERT'`) and using `SystemModstamp` as the `SEQUENCE BY process_date` cursor.
+4. **Checkpoint Preservation:** Migrating an existing `AUTO CDC` target table to `CREATE STREAMING TABLE + CREATE FLOW` preserves existing streaming checkpoints without requiring a `Full Refresh`, provided the flow names and upstream `STREAMING TABLE` sources remain unchanged.
+
+### 4. `TEMPORARY VIEW` vs `STREAMING TABLE` for Intermediate Layers (`*_clean`)
+
+* **Storage & Compute Optimization:** Replacing intermediate `STREAMING TABLE` nodes (`customer_updates_clean`, `contacts_clean`) with `CREATE TEMPORARY VIEW ... (CONSTRAINT ... EXPECT (...) ON VIOLATION DROP ROW)` eliminates redundant Delta table materialization and storage overhead while preserving expectation metrics in the pipeline event log.
+* **Checkpoint Behavior (`table_id` Binding):** Structured Streaming checkpoints bind strictly to the physical Delta `table_id` (UUID) of the immediate upstream Delta table. Converting an upstream `STREAMING TABLE` into a `TEMPORARY VIEW` shifts the stream's physical source to the grandparent Bronze table (`customer_updates`), triggering a `reading from an unexpected Delta table` error until a one-time `Full Refresh` is performed on the downstream `AUTO CDC` target (`customers`).
+
+### 5. Automating Lakeflow Connect Deployment in DAB & CI/CD
+
+* **Decoupled Secret Injection:** Unity Catalog Connections accept UC secret references (`{{secrets/catalog.schema.secret}}`). To keep the metastore-level `salesforce` connection decoupled from environment-specific catalogs (`prep_dev` vs `prep_prod`) without maintaining duplicate UC secrets, `client_secret` is injected from GitHub Secrets at deploy time via `jq` into `$RUNNER_TEMP` before calling `databricks connections create/update` (requiring `GRANT CREATE CONNECTION ON METASTORE` for the CI/CD Service Principal).
+* **Schema Resolution in DAB:** Environment prefixes (`dev_<user>_`) are automatically applied by DAB only to top-level pipeline attributes (`name`, `schema`). Inside nested blocks (`configuration`, `destination_schema`), explicitly reference `${resources.schemas.default_schema.name}` so both `dev` and `prod` resolve to the prefixed schema.
