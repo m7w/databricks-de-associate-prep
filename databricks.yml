@@ -36,7 +36,5 @@ targets:
     run_as:
       service_principal_name: ${var.service_principal_id}
     permissions:
-      - user_name: mkovaliou@gmail.com
-        level: CAN_MANAGE
-      - service_principal_name: ${var.service_principal_id}
+      - group_name: data_engineers
         level: CAN_MANAGE

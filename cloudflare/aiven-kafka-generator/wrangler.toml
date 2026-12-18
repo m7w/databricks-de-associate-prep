@@ -6,8 +6,8 @@ compatibility_date = "2026-11-01"
 crons = ["0 * * * *"]
 
 [vars]
-TOPIC_NAME = "dev_raw_events"
-ENV_PREFIX = "dev"
+TOPIC_NAME = "prod_raw_events"
+ENV_PREFIX = "prod"
 SF_INSTANCE_URL = "https://orgfarm-b05c24fbc0-dev-ed.develop.my.salesforce.com"
 SF_CLIENT_ID = "3MVG94bpcMC_ekBiZy6TUnreB20JbSGWiIWgLOr5.imVTePR_6bJOjHtepjefgQK5Zjt2KXliFxJdivbOxSCz"
 
