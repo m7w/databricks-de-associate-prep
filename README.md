@@ -2,7 +2,7 @@
 
 ## 1. Project Overview
 
-This repository contains a hands-on Data Engineering project designed for preparation towards the **Databricks Certified Data Engineer Associate** certification. It implements an automated **Lakeflow Spark Declarative Pipelines (SDP)** *(formerly Delta Live Tables / DLT)* data pipeline for processing customer events and profile updates using **Declarative Automation Bundles (DAB)**, **Unity Catalog**, **Aiven Kafka**, **Cloudflare R2**, and **GitHub Actions CI/CD**.
+This repository contains a hands-on Data Engineering project designed for preparation towards the **Databricks Certified Data Engineer Associate** certification. It implements an automated **Lakeflow Spark Declarative Pipelines (SDP)** *(formerly Delta Live Tables / DLT)* data pipeline for processing customer events and multi-source profile updates using **Lakeflow Connect (Salesforce integration)**, **Declarative Automation Bundles (DAB)**, **Unity Catalog**, **Aiven Kafka**, **Cloudflare R2**, and **GitHub Actions CI/CD**.
 
 ## 2. Architecture & Data Flow
 
@@ -164,6 +164,16 @@ graph TD
 - **Salesforce (`salesforce/databricks-org`)**: Salesforce metadata for Contact integration, OAuth M2M Client Credentials app, and sample data seeding.
 - **Cloudflare Workers (`cloudflare/`)**: Serverless components for Telegram notifications (`telegram-webhook`) and continuous Kafka event generation (`aiven-kafka-generator`).
 - **GitHub Actions**: Automated CI/CD pipelines for bundle validation, deployment, R2 test data syncing, secret provisioning, and pipeline integration tests.
+
+### Prerequisites & Cost ($0 Free-Tier Stack)
+
+All infrastructure components in this project run entirely on **free tiers**, making it reproducible at **$0 cost**:
+
+- **Databricks Free Edition**: Serverless compute, Lakeflow Declarative Pipelines, Lakeflow Connect, Lakeflow Jobs, and Unity Catalog.
+- **Salesforce Developer Edition**: Free permanent dev environment for CRM metadata, custom fields, and OAuth 2.0 Client Credentials flow.
+- **Aiven Free Plan**: Managed Apache Kafka & Karapace REST Proxy cluster.
+- **Cloudflare Free Plan**: Cloudflare Workers (cron event generator & Telegram webhook) and **Cloudflare R2** object storage *(requires a payment method on file for verification, but includes **10 GB/month of free storage** and free Class A/B operations within limits—more than enough for this project)*.
+- **CurrencyBeacon Free Tier** & **GitHub Actions** (standard free runner minutes).
 
 ## 5. Unity Catalog & Access Setup
 

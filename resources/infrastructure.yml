@@ -25,10 +25,8 @@ resources:
     project_secrets:
       name: ${var.secret_scope_name}
       permissions:
-        - user_name: mkovaliou@gmail.com
+        - group_name: data_engineers
           level: MANAGE
-        - service_principal_name: ${var.service_principal_id}
-          level: READ
 
   external_locations:
     r2_bucket:
