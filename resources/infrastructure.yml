@@ -5,14 +5,14 @@ resources:
     default_schema:
       name: ${var.schema}
       catalog_name: ${var.catalog}
+      custom_max_retention_hours: 0
       grants:
         - principal: data_engineers
           privileges:
             - ALL_PRIVILEGES
-        - principal: account users
+        - principal: data_analysts
           privileges:
             - USE_SCHEMA
-            - SELECT
 
   volumes:
     source_files_volume:
