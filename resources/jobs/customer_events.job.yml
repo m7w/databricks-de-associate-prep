@@ -25,6 +25,11 @@ resources:
           depends_on:
             - task_key: setup_uc_functions
             - task_key: run_salesforce_ingestion_pipeline
+        - task_key: run_synced_table_pipeline
+          pipeline_task:
+            pipeline_id: ${resources.postgres_synced_tables.customer_recent_transactions_synced.status.pipeline_id}
+          depends_on:
+            - task_key: run_customer_events_pipeline
         - task_key: rescued_data_alert
           alert_task:
             alert_id: ${resources.alerts.rescued_data_alert.id}

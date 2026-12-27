@@ -1,5 +1,5 @@
 -- ============================================================================
--- Unity Catalog Permissions Setup (v0.4.0)
+-- Unity Catalog Permissions Setup (v0.5.0)
 -- Run as Account Admin / Workspace Admin / Catalog Owner
 -- Prerequisite: Add both developer users and the CI/CD Service Principal
 -- to the `data_engineers` account group.
@@ -26,11 +26,13 @@ GRANT MANAGE ON CATALOG prep_dev TO `data_engineers`;
 GRANT MANAGE ON CATALOG prep_prod TO `data_engineers`;
 
 -- 6. Rights for Gold to data_analytics
-GRANT USE CATALOG ON CATALOG prep_prod TO `data_analysts`;
-GRANT USE SCHEMA ON SCHEMA prep_prod.default TO `data_analysts`;
-GRANT SELECT ON TABLE prep_prod.default.customers_current TO `data_analysts`;
-GRANT SELECT ON TABLE prep_prod.default.amount_by_date TO `data_analysts`;
-GRANT SELECT ON TABLE prep_prod.default.customer_amount_by_date TO `data_analysts`;
+USE CATALOG IDENTIFIER(:catalog_name);
+USE SCHEMA IDENTIFIER(:schema_name);
+
+GRANT USE CATALOG ON CATALOG IDENTIFIER(:catalog_name) TO `data_analysts`;
+GRANT SELECT ON TABLE amount_by_date TO `data_analysts`;
+GRANT SELECT ON TABLE customers_current_governed TO `data_analysts`;
+GRANT SELECT ON TABLE customer_amount_by_date_governed TO `data_analysts`;
 
 -- 7. Create connections
 GRANT CREATE CONNECTION ON METASTORE TO `data_engineers`;

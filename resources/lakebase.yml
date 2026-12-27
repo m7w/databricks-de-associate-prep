@@ -1,0 +1,72 @@
+# yaml-language-server: $schema=../.dab-schema.json
+
+resources:
+  postgres_projects:
+    postgres_main:
+      project_id: postgres-main
+      display_name: Main Database
+      lifecycle:
+        prevent_destroy: true
+
+  postgres_roles:
+    customer_events_owner:
+      parent: ${resources.postgres_projects.postgres_main.id}/branches/production
+      role_id: customer-events-owner
+      postgres_role: customer_events_owner
+      attributes:
+        createdb: true
+
+    customer_events_ro:
+      parent: ${resources.postgres_projects.postgres_main.id}/branches/production
+      role_id: customer-events-ro
+      postgres_role: customer_events_ro
+      auth_method: PG_PASSWORD_SCRAM_SHA_256
+      attributes:
+        createdb: false
+
+  postgres_databases:
+    customer_events_db:
+      parent: ${resources.postgres_projects.postgres_main.id}/branches/production
+      postgres_database: customer_events_db_${bundle.target}
+      database_id: customer-events-db-${bundle.target}
+      role: ${resources.postgres_roles.customer_events_owner.id}
+
+  postgres_endpoints:
+    read_only:
+      parent: ${resources.postgres_projects.postgres_main.id}/branches/production
+      endpoint_id: read-only-endpoint
+      endpoint_type: ENDPOINT_TYPE_READ_ONLY
+
+  postgres_synced_tables:
+    customer_recent_transactions_synced:
+      synced_table_id: ${resources.schemas.default_schema.full_name}.customer_recent_transactions_synced
+      source_table_full_name: ${resources.schemas.default_schema.full_name}.customer_recent_transactions
+      branch: ${resources.postgres_projects.postgres_main.id}/branches/production
+      postgres_database: customer_events_db_${bundle.target}
+      create_database_objects_if_missing: true
+      scheduling_policy: SNAPSHOT
+      primary_key_columns:
+        - event_id
+
+    customer_amount_by_date_synced:
+      synced_table_id: ${resources.schemas.default_schema.full_name}.customer_amount_by_date_synced
+      source_table_full_name: ${resources.schemas.default_schema.full_name}.customer_amount_by_date
+      branch: ${resources.postgres_projects.postgres_main.id}/branches/production
+      postgres_database: customer_events_db_${bundle.target}
+      create_database_objects_if_missing: true
+      scheduling_policy: SNAPSHOT
+      primary_key_columns:
+        - customer_id
+        - date
+      existing_pipeline_id: ${resources.postgres_synced_tables.customer_recent_transactions_synced.status.pipeline_id}
+
+    customers_current_synced:
+      synced_table_id: ${resources.schemas.default_schema.full_name}.customers_current_synced
+      source_table_full_name: ${resources.schemas.default_schema.full_name}.customers_current
+      branch: ${resources.postgres_projects.postgres_main.id}/branches/production
+      postgres_database: customer_events_db_${bundle.target}
+      create_database_objects_if_missing: true
+      scheduling_policy: SNAPSHOT
+      primary_key_columns:
+        - customer_id
+      existing_pipeline_id: ${resources.postgres_synced_tables.customer_recent_transactions_synced.status.pipeline_id}
