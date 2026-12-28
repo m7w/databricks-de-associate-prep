@@ -21,6 +21,7 @@ def events_raw():
         "kafka.bootstrap.servers": spark.conf.get("kafka_bootstrap_servers"),
         "subscribe": spark.conf.get("kafka_topic"),
         "startingOffsets": "earliest",
+        "failOnDataLoss": "false",
         "kafka.security.protocol": "SASL_SSL",
         "kafka.sasl.mechanism": "SCRAM-SHA-256",
         "kafka.sasl.jaas.config": kafka_jaas_config,
@@ -105,6 +106,8 @@ def events_enriched():
     ).select(
         events.event_id,
         events.customer_id,
+        events.amount,
+        events.currency,
         F.round(events.amount / F.coalesce(rates.rate, F.lit(1.0)), 2).alias(
             "amount_byn"
         ),

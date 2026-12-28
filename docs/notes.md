@@ -405,3 +405,29 @@ To combine two independent ingestion streams (`r2` CSV and `salesforce` Contact)
 
 * **Decoupled Secret Injection:** Unity Catalog Connections accept UC secret references (`{{secrets/catalog.schema.secret}}`). To keep the metastore-level `salesforce` connection decoupled from environment-specific catalogs (`prep_dev` vs `prep_prod`) without maintaining duplicate UC secrets, `client_secret` is injected from GitHub Secrets at deploy time via `jq` into `$RUNNER_TEMP` before calling `databricks connections create/update` (requiring `GRANT CREATE CONNECTION ON METASTORE` for the CI/CD Service Principal).
 * **Schema Resolution in DAB:** Environment prefixes (`dev_<user>_`) are automatically applied by DAB only to top-level pipeline attributes (`name`, `schema`). Inside nested blocks (`configuration`, `destination_schema`), explicitly reference `${resources.schemas.default_schema.name}` so both `dev` and `prod` resolve to the prefixed schema.
+
+## Lakebase Autoscaling & Synced Tables Notes
+
+### 1. Unity Catalog Governance vs. Lakebase Synced Tables Trade-off
+
+* **Platform Constraint:** Unity Catalog does not allow creating `postgres_synced_tables` on top of tables or Materialized Views that have Row-Level Security (RLS), Column Masks, or ABAC tags attached (`cannot have both row/column security and online materialized views`).
+* **Why Standard SQL `VIEW`s Don't Work:** Databricks SQL standard `VIEW`s do not support `WITH ROW FILTER`, `MASK`, or `SET TAG` for ABAC policies. Calling masking/filtering UDFs directly inside a `VIEW`'s `SELECT` (Dynamic Views) bypasses storage duplication, but does not register governance policies in Unity Catalog metadata.
+* **Chosen Architecture (Dual Gold Layer):**
+  * **Base Gold MVs (`customers_current`, `customer_amount_by_date`, `customer_recent_transactions`):** Unmasked, no RLS/ABAC tags, restricted to `data_engineers`. Used as clean sources for Lakebase Synced Tables (user isolation is enforced at the FastAPI application layer).
+  * **Governed Analytics Gold MVs (`*_governed`):** Duplicate Materialized Views carrying all Classic RLS, Column Masking, and ABAC tags for `data_analysts`. Trades minimal storage/compute duplication (negligible at small scale) for full native UC governance compliance.
+
+### 2. Lakebase Autoscaling in Declarative Automation Bundles (DAB)
+
+* **Resource Generation:** Use the Lakebase Autoscaling resource family (`postgres_projects`, `postgres_branches`, `postgres_roles`, `postgres_databases`, `postgres_endpoints`, `postgres_synced_tables`), not the legacy Provisioned resources (`database_instances`, `synced_database_tables`).
+* **Auto-Provisioned Project Objects:** Creating a `postgres_projects` resource automatically provisions the default `production` branch (with `no_expiry: true`), a default `ENDPOINT_TYPE_READ_WRITE` (`primary`), and the default `databricks_postgres` database. Only `ENDPOINT_TYPE_READ_ONLY` needs to be declared explicitly if a dedicated RO endpoint is desired.
+* **Dev / Prod Isolation on Free Edition (1 Project Quota):**
+  * Protect the shared project with `lifecycle: prevent_destroy: true`.
+  * Do not map `postgres_branches` 1:1 to DAB targets (`dev`/`prod`); keep Postgres branches for ephemeral copy-on-write testing (`databricks postgres create-branch`).
+  * Isolate environments via separate Postgres databases (`customer_events_db_${bundle.target}`) under the `production` branch. Always set `postgres_database` explicitly (using underscores `_`), otherwise it defaults to `database_id` (which uses hyphens `-`).
+* **Synced Tables & Shared Sync Pipeline:**
+  * Data is stored physically in two places (UC source + Lakebase Postgres); the UC `synced_table_id` (`catalog.schema.table`, underscores only) acts as a metadata pointer/foreign table.
+  * Multiple synced tables with the same `scheduling_policy` (e.g., `SNAPSHOT`) can share a single managed sync pipeline via `existing_pipeline_id: ${resources.postgres_synced_tables.<first_table>.status.pipeline_id}` and be triggered as a `pipeline_task` at the end of the main Databricks Job.
+  * `SNAPSHOT` syncs replace data via partition swapping; secondary indexes and `GRANT` permissions in Postgres are preserved and automatically rebuilt after each full load.
+* **Operational Caveats:**
+  * DAB state is only updated after a successful deploy—if a deploy fails mid-way after creating a database, bind it via `databricks bundle deployment bind` or delete it before retrying.
+  * Set `failOnDataLoss: false` on Kafka streaming reads (`02_events.py`) to prevent pipeline failures when Aiven Free Tier ages out unconsumed offsets during pauses.

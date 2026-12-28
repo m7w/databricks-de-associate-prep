@@ -9,10 +9,9 @@ resources:
         - principal: data_engineers
           privileges:
             - ALL_PRIVILEGES
-        - principal: account users
+        - principal: data_analysts
           privileges:
             - USE_SCHEMA
-            - SELECT
 
   volumes:
     source_files_volume:
