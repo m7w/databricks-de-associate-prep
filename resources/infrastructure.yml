@@ -5,7 +5,6 @@ resources:
     default_schema:
       name: ${var.schema}
       catalog_name: ${var.catalog}
-      custom_max_retention_hours: 0
       grants:
         - principal: data_engineers
           privileges:
