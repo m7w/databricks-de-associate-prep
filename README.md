@@ -18,8 +18,11 @@ Data flows from real-time streaming sources and external object storage through 
   - `customers`: Streaming table populated via **Auto CDC / SCD Type 2** (`AUTO CDC INTO`) from combined R2 and Salesforce sources keyed on `customer_id`, handling soft deletes (`APPLY AS DELETE WHEN operation = 'DELETE'`) and sequence ordering.
 - **Gold Layer**:
   - `amount_by_date`: Materialized view aggregating total transaction amounts by event date (`date_total_byn`).
-  - `customer_amount_by_date`: Materialized view joining `events_enriched` and `customers` (point-in-time SCD Type 2 lookup) to calculate daily totals per customer. **Row-level security** via `filter_customer_sales` restricts rows by `country_code`.
-  - `customers_current`: Materialized view maintaining the latest active view of customer profiles (`__end_at IS null`). **Column masking** via `mask_email` obfuscates `email` for non-privileged users.
+  - `customer_amount_by_date / customer_amount_by_date_governed`: Materialized view joining events_enriched and customers (point-in-time SCD Type 2 lookup) to calculate daily totals per customer.
+  - `customers_current / customers_current_governed`: Materialized view maintaining the latest active view of customer profiles (__end_at IS null).
+  - `customer_recent_transactions`: Materialized view tracking recent transactions per customer.
+- **Lakebase Synced Tables (PostgreSQL)**:
+  - Synchronized tables (`customer_recent_transactions_synced`, `customer_amount_by_date_synced`, `customers_current_synced`) syncing Gold layer materialized views into an autoscaling PostgreSQL database (`postgres-main` / `customer_events_db`) for low-latency operational queries.
 
 ### Governance & Data Security Model
 
@@ -29,6 +32,7 @@ The project demonstrates all four Unity Catalog data protection mechanisms witho
 - **Classic Column Masking (`COLUMN MASK`)**: `mask_email` on `customers_current.email` partially obfuscates email addresses for non-engineers.
 - **ABAC Column Masking (`CREATE POLICY ... COLUMN MASK`)**: Governed tag `pii` (`address`, `phone`) masks tagged columns across the catalog via `mask_pii` (`EXCEPT data_engineers`).
 - **ABAC Row-Level Security (`CREATE POLICY ... ROW FILTER`)**: Governed tag `sensitivity = 'tier'` on `customers_current.customer_tier` filters out `VIP` records for non-engineers via `filter_non_vip`.
+- **Separation of Governed MVs**: Base MVs are kept clean for Lakebase synchronization, while separate `*_governed` MVs apply row filters, column masking, and ABAC policies for `data_analysts` / BI users.
 
 ### Data Flow Diagram (Mermaid)
 
@@ -39,54 +43,119 @@ graph TD
         SF["Salesforce (Contacts)"]
         PG["Python Event Generator"]
         CW_K["Cloudflare Worker Kafka Generator"]
-        K["Aiven Kafka"]
+        K[("Aiven Kafka")]
         API["CurrencyBeacon API"]
     end
 
-    subgraph BS["Databricks: Bronze & Silver Layers"]
-        CR["Python Task: fetch_currency_rates"]
-        CRD["Delta Table: currency_rates"]
+    subgraph UC["Databricks Unity Catalog"]
+        CAT[("Catalog: prep_dev / prep_prod")]
+        SCH[("Schema: default")]
+        SC["Secret Scope: project_secrets"]
+    end
+
+    subgraph BR["Databricks: Bronze Layer"]
         ER["Streaming Table: events_raw"]
         EC["Streaming Table: events_clean"]
         CU["Streaming Table: customer_updates"]
-        CUC["Temporary View: customer_updates_clean"]
         CUQ["Streaming Table: customer_updates_quarantine"]
-        SFS["Streaming Table: sf_contact"]
-        SFC["Temporary View: contacts_clean"]
+        CRD["Delta Table: currency_rates"]
+    end
+
+    subgraph SL["Databricks: Silver Layer"]
         EE["Streaming Table: events_enriched"]
         C["Streaming Table: customers (SCD Type 2)"]
     end
 
-    subgraph GLD["Databricks: Gold Layer & Alerting"]
-        ABD["Materialized View: amount_by_date"]
-        CAD["Materialized View: customer_amount_by_date"]
-        CC["Materialized View: customers_current"]
-        AL["Databricks Alerts (Quarantine / Rescued)"]
+    subgraph GL["Databricks: Gold Layer"]
+        CRT["MV: customer_recent_transactions"]
+        ABD["MV: amount_by_date"]
+        CAD["MV: customer_amount_by_date"]
+        CC["MV: customers_current"]
+        subgraph GLB["Governed Gold (BI / data_analysts)"]
+            CADG["MV: customer_amount_by_date_governed"]
+            CCG["MV: customers_current_governed"]
+        end
+    end
+
+    subgraph LB["Lakebase Autoscaling (PostgreSQL)"]
+        subgraph SYNC["Unity Catalog Synced Tables"]
+            SYNC1["customer_recent_transactions_synced"]
+            SYNC2["customer_amount_by_date_synced"]
+            SYNC3["customers_current_synced"]
+        end
+        PGDB[("Postgres DB: customer_events_db")]
+    end
+
+    subgraph AL["Alerts & Notifications"]
+        PHONE["Alert: Customer Phone Quarantine"]
+        RESCUED["Alert: Rescued Data"]
+        JCS["Notification: cusomer_events_job Status"]
         CW["Cloudflare Worker (Telegram Webhook)"]
     end
 
+    subgraph JOBS["Lakeflow Jobs & Pipelines"]
+        JC["Job: customer_events_job"]
+        JF["Job: fetch_currency_rates_job"]
+        SD["Pipeline: salesforce_ingestion"]
+        JA["Job: setup_abac"]
+    end
+
+    %% External to Bronze
     PG --> K
     CW_K --> K
-    R2 --> CU
-    CU --> CUC
-    CU --> CUQ
-    SF --> SFS
-    SFS --> SFC
     K --> ER
+    R2 --> CU
+    SF --> SD --> CU
+    API --> JF --> CRD
+
+    %% Bronze to Silver
     ER --> EC
-    API --> CR
-    CR --> CRD
+    CU --> CUQ
+    CU --> C
     EC --> EE
     CRD --> EE
-    CUC --> C
-    SFC --> C
+
+    %% Silver to Gold
     EE --> ABD
     EE --> CAD
+    EE --> CRT
     C --> CAD
     C --> CC
-    CUQ --> AL
-    EE -. "_rescued_data" .-> AL
-    AL -. "Job/Alert Notifications" .-> CW
+
+    %% Gold to Governed MVs (RLS, Column Masking, ABAC)
+    CAD --> CADG
+    CC --> CCG
+
+    %% Gold to Lakebase
+    CRT --> SYNC1 --> PGDB
+    CAD --> SYNC2 --> PGDB
+    CC --> SYNC3 --> PGDB
+
+    %% Alerts
+    CUQ --> PHONE
+    EE -. "_rescued_data" .-> RESCUED
+    PHONE --> CW
+    RESCUED --> CW
+    JCS --> CW
+
+    %% UC Governance
+    CAT -.-> SCH
+    SCH -.-> BR
+    SCH -.-> SL
+    SCH -.-> GL
+    SCH -.-> SYNC
+    SC -.-> JC
+    JA -. "ABAC tags" .-> GLB
+
+    %% Jobs Orchestration
+    JC --> JF
+    JC --> SD
+    JC --> EE
+    JC --> CU
+    JC --> SYNC
+    JC --> PHONE
+    JC --> RESCUED
+    JC --> JCS
 ```
 
 ### Pipeline Graph (Databricks Lakeflow UI)
@@ -115,6 +184,7 @@ graph TD
 │   ├── variables.yml                    # Bundle variables definition
 │   ├── infrastructure.yml               # Unity Catalog schemas, managed volumes, secret scopes & external locations
 │   ├── salesforce_connection.json       # Salesforce connection definition for Lakeflow Connect
+│   ├── lakebase.yml                     # Lakebase autoscaling PostgreSQL project & synced tables configuration
 │   ├── pipelines/
 │   │   ├── customer_events.pipeline.yml # Lakeflow SDP pipeline definition (Events, R2 customers & aggregation)
 │   │   └── salesforce_ingestion.pipeline.yml # Lakeflow Connect pipeline for Salesforce Contacts ingestion
@@ -134,7 +204,10 @@ graph TD
 │   ├── governance/
 │   │   ├── setup_uc_grants.sql          # SQL script for granting Unity Catalog privileges & CREATE CONNECTION
 │   │   ├── setup_uc_functions.sql       # SQL script for row filters & column masking functions
-│   │   └── setup_abac.sql               # SQL script applying governed tags, row filters & column masks
+│   │   ├── setup_abac.sql               # SQL script applying governed tags, row filters & column masks policies
+│   │   └── migrations/                  # Migration SQL scripts (e.g. v0.4.0 to v0.5.0)
+│   ├── lakebase/
+│   │   └── setup_postgres.sql           # PostgreSQL script for Lakebase roles, grants and indexes
 │   ├── pipelines/
 │   │   ├── 01a_customers_r2.sql         # Silver customer updates & quarantine flow from R2 Auto Loader
 │   │   ├── 01b_customers_sf.sql         # Silver Salesforce contacts integration flow
@@ -225,12 +298,6 @@ The bundle defines two targets:
   databricks bundle validate
   ```
 
-- **Deploy bundle to target (e.g., `dev`)**:
-
-  ```bash
-  databricks bundle deploy -t dev
-  ```
-
 - **Run the orchestration jobs**:
 
   ```bash
@@ -238,6 +305,9 @@ The bundle defines two targets:
   databricks bundle run fetch_currency_rates_job -t dev
   databricks bundle run setup_abac -t dev
   ```
+
+- **Migrating from v0.4.0 to v0.5.0**:
+  - For upgrading an existing environment from `v0.4.0` to `v0.5.0` (adding Lakebase autoscaling, synced tables, and governed MVs separation), see [docs/migrations/v0.4.0_to_v0.5.0.md](docs/migrations/v0.4.0_to_v0.5.0.md).
 
 ## 7. Kafka Event Generator (`scripts/`)
 
