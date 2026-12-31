@@ -2,9 +2,7 @@ from pyspark import pipelines as dp
 from pyspark.sql import Window
 import pyspark.sql.functions as F
 
-SCHEMA = (
-    "event_id string, customer_id string, amount double, currency string, date string"
-)
+SCHEMA = "event_id string, customer_id string, amount decimal(18, 2), currency string, date string"
 
 
 @dp.table(name="events_raw")
@@ -108,9 +106,7 @@ def events_enriched():
         events.customer_id,
         events.amount,
         events.currency,
-        F.round(events.amount / F.coalesce(rates.rate, F.lit(1.0)), 2).alias(
-            "amount_byn"
-        ),
+        (events.amount / F.coalesce(rates.rate, F.lit(1))).cast("decimal(18, 2)").alias("amount_byn"),
         events.event_ts,
         events.event_date,
     )
